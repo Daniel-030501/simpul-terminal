@@ -1,14 +1,14 @@
 {
   "name": "simpul-terminal",
   "productName": "Simpul Terminal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "SSH and PowerShell terminal for Windows",
   "license": "UNLICENSED",
   "author": "Simpul Terminal",
   "main": ".vite/build/main.cjs",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=26.13.0 <27"
   },
   "scripts": {
     "start": "electron-forge start",

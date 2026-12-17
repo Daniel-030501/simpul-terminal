@@ -42,6 +42,8 @@ const config: ForgeConfig = {
   makers: [
     new MakerSquirrel({
       name: 'SimpulTerminal',
+      // Squirrel writes this into Setup.exe as its product name and description (default: package.json description).
+      description: 'Simpul Terminal',
       setupExe: 'SimpulTerminal-Setup.exe',
       setupIcon: 'assets/brand/Simpul-Terminal.ico',
       noMsi: true,

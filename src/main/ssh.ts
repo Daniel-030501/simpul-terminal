@@ -6,7 +6,7 @@ import type { SessionStatus, SshPrompt } from '../shared/ipc';
 import type { PromptAnswer } from './prompts';
 import type { Disposable, Transport } from './sessions';
 import { StoreError } from './jsonStore';
-import { canonicalEndpoint, fingerprint, keyType, type TrustStore } from './trust';
+import { canonicalEndpoint, fingerprint, keyType, type TrustEntry, type TrustStore } from './trust';
 import { normalizeHost } from '../shared/profile';
 
 export interface SshTarget {
@@ -28,11 +28,18 @@ export interface SshDeps {
 const MAX_PASSWORD_TRIES = 3;
 const MAX_PASSPHRASE_TRIES = 3;
 
-/** Removes typed secrets and any PEM block from text that may reach the UI or a log. */
+const MAX_REASON_CHARS = 300;
+
+/**
+ * Removes typed secrets and any PEM block from text that may reach the UI or a log. The text can
+ * come from the server (a DISCONNECT description, possibly before its host key is checked) and is
+ * written into the terminal, so control characters are dropped and the length is capped.
+ */
 export function redact(text: string, secrets: readonly string[]): string {
   let out = text.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, '[redacted key]');
   for (const s of secrets) if (s) out = out.split(s).join('***');
-  return out;
+  const chars = [...out.replace(/\p{Cc}+/gu, ' ').trim()];
+  return chars.length > MAX_REASON_CHARS ? `${chars.slice(0, MAX_REASON_CHARS).join('')}…` : chars.join('');
 }
 
 type Listener<T> = (value: T) => void;
@@ -200,27 +207,27 @@ export class SshTransport implements Transport {
       this.end({ kind: 'failed', reason: `Trusted host keys cannot be read (${path}). SSH is blocked until the file is reset.`, trustStoreBroken: true });
       return false;
     }
-    if (check.kind === 'match') return !this.ended;
-    if (check.kind === 'mismatch') {
-      this.end({
-        kind: 'failed',
-        reason: 'Host key changed',
-        hostKey: { host, port, keyType: type, expected: check.entry.fingerprint, actual: fp },
-      });
+    const changed = (saved: TrustEntry) => {
+      this.end({ kind: 'failed', reason: 'Host key changed', hostKey: { host, port, keyType: type, expected: saved.fingerprint, actual: fp } });
       return false;
-    }
+    };
+    if (check.kind === 'match') return !this.ended;
+    if (check.kind === 'mismatch') return changed(check.entry);
     const accepted = await this.prompt({ kind: 'hostkey', host, port, keyType: type, fingerprint: fp });
     if (this.ended) return false;
     if (accepted !== true) {
       this.end({ kind: 'failed', reason: 'Host key not trusted' });
       return false;
     }
+    let saved;
     try {
-      await this.deps.trust.add(endpoint, blob);
+      saved = await this.deps.trust.add(endpoint, blob);
     } catch {
       this.end({ kind: 'failed', reason: 'Could not save the trusted host key' });
       return false;
     }
+    // Another tab to this endpoint trusted a different key while this prompt was open.
+    if (saved.kind === 'mismatch') return changed(saved.entry);
     return !this.ended;
   }
 

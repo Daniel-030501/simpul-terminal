@@ -66,14 +66,26 @@ export class TrustStore {
     return (await this.file.read()).hosts[endpoint];
   }
 
-  async add(endpoint: string, keyBlob: Buffer): Promise<void> {
+  /**
+   * Saves a key the user accepted on first use. A different key saved meanwhile (another tab to the
+   * same endpoint was trusted while this prompt was open) is never replaced: that takes an explicit
+   * forget. Returns `mismatch` with the saved entry in that case.
+   */
+  async add(endpoint: string, keyBlob: Buffer): Promise<TrustCheck> {
     const entry: TrustEntry = {
       keyType: keyType(keyBlob),
       key: keyBlob.toString('base64'),
       fingerprint: fingerprint(keyBlob),
       addedAt: new Date().toISOString(),
     };
-    await this.file.update((f) => ({ ...f, hosts: { ...f.hosts, [endpoint]: entry } }));
+    let result: TrustCheck = { kind: 'match' };
+    await this.file.update((f) => {
+      const saved = f.hosts[endpoint];
+      if (!saved) return { ...f, hosts: { ...f.hosts, [endpoint]: entry } };
+      if (saved.key !== entry.key) result = { kind: 'mismatch', entry: saved };
+      return f;
+    });
+    return result;
   }
 
   async forget(endpoint: string): Promise<void> {

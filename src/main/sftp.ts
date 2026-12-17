@@ -14,6 +14,8 @@ export const SFTP_LIMITS = {
   window: 16,
   progressMs: 100,
   maxEntries: 5000,
+  /** Entries read from one folder before the rest is skipped, so a huge folder cannot exhaust main. */
+  readEntries: 20_000,
   /** Closing a handle or deleting a temporary file on a dead connection must not hang. */
   cleanupMs: 3000,
   maxPlans: 16,
@@ -139,11 +141,28 @@ export function tempName(name: string, hidden: boolean): string {
   return `${hidden ? '.' : ''}${trimBytes(name, 200)}.${randomBytes(4).toString('hex')}${PART}`;
 }
 
+/** Reads a folder in batches until the end or past `max` entries (readdir by path reads everything). */
+async function readEntries(sftp: SFTPWrapper, dir: string, max: number): Promise<{ items: { filename: string; attrs: Stats }[]; more: boolean }> {
+  const handle = await call<Buffer>((cb) => sftp.opendir(dir, cb));
+  const items: { filename: string; attrs: Stats }[] = [];
+  try {
+    for (;;) {
+      const batch = await call<{ filename: string; attrs: Stats }[]>((cb) => sftp.readdir(handle, cb)).catch((err: unknown) => {
+        if ((err as { code?: unknown }).code === 1) return undefined; // SSH_FX_EOF
+        throw err;
+      });
+      if (!batch?.length) return { items, more: false }; // an empty batch would loop forever
+      for (const i of batch) if (i.filename !== '.' && i.filename !== '..') items.push(i);
+      if (items.length > max) return { items: items.slice(0, max), more: true };
+    }
+  } finally {
+    await call((cb) => sftp.close(handle, cb)).catch(noop);
+  }
+}
+
 export async function listDir(sftp: SFTPWrapper, dir: string): Promise<RemoteListing> {
   const real = await call<string>((cb) => sftp.realpath(dir, cb));
-  const items = (await call<{ filename: string; attrs: Stats }[]>((cb) => sftp.readdir(real, cb))).filter(
-    (i) => i.filename !== '.' && i.filename !== '..',
-  );
+  const { items, more } = await readEntries(sftp, real, SFTP_LIMITS.readEntries);
   const entries = await Promise.all(
     items.map(async (i): Promise<RemoteEntry> => {
       const link = i.attrs.isSymbolicLink();
@@ -158,7 +177,7 @@ export async function listDir(sftp: SFTPWrapper, dir: string): Promise<RemoteLis
     }),
   );
   entries.sort((a, b) => Number(b.kind === 'dir') - Number(a.kind === 'dir') || a.name.localeCompare(b.name));
-  return { ok: true, path: real, entries: entries.slice(0, SFTP_LIMITS.maxEntries), truncated: entries.length > SFTP_LIMITS.maxEntries };
+  return { ok: true, path: real, entries: entries.slice(0, SFTP_LIMITS.maxEntries), truncated: more || entries.length > SFTP_LIMITS.maxEntries };
 }
 
 /** Copies `size` bytes in chunks with a bounded number of requests in flight. */

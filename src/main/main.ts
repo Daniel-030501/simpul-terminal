@@ -387,5 +387,7 @@ if (!started && process.argv.includes('--smoke-pty')) {
   });
 
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => sessions.closeAll());
+  // will-quit, not before-quit: a quit first closes the window, whose close handler asks about
+  // running transfers and cancels them while their connections still work.
+  app.on('will-quit', () => sessions.closeAll());
 }

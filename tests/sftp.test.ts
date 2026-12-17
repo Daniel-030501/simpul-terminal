@@ -251,6 +251,31 @@ describe('listing', () => {
     expect(up.ok && up.path).toBe('/home');
   });
 
+  it('stops reading a huge folder at the cap and closes the folder handle', async () => {
+    // A fake server folder with a million entries, served 100 per READDIR like OpenSSH.
+    const total = 1_000_000;
+    let served = 0;
+    let open = 0;
+    const attrs = { isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true, size: 1, mtime: 0 };
+    const fake = {
+      realpath: (_p: string, cb: (e: undefined, p: string) => void) => cb(undefined, '/big'),
+      opendir: (_p: string, cb: (e: undefined, h: Buffer) => void) => (open++, cb(undefined, Buffer.from('h'))),
+      readdir: (_h: Buffer, cb: (e: Error | undefined, list?: unknown[]) => void) => {
+        if (served >= total) return cb(Object.assign(new Error('eof'), { code: STATUS_CODE.EOF }));
+        const list = Array.from({ length: 100 }, (_, i) => ({ filename: `f${served + i}`, longname: '', attrs }));
+        served += 100;
+        cb(undefined, list);
+      },
+      close: (_h: Buffer, cb: (e: undefined) => void) => (open--, cb(undefined)),
+    } as unknown as SFTPWrapper;
+    const l = await listDir(fake, '/big');
+    if (!l.ok) throw new Error(l.reason);
+    expect(l.truncated).toBe(true);
+    expect(l.entries).toHaveLength(SFTP_LIMITS.maxEntries);
+    expect(served).toBeLessThanOrEqual(SFTP_LIMITS.readEntries + 100);
+    expect(open).toBe(0);
+  });
+
   it('fails for a missing folder', async () => {
     await expect(listDir(sftp, '/nope')).rejects.toMatchObject({ code: STATUS_CODE.NO_SUCH_FILE });
   });

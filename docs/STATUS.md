@@ -1,5 +1,153 @@
 # Status pengembangan
 
+## Tahap 5: Review pra-rilis (siap ditinjau, 2026-12-17)
+
+Repo ditinjau terhadap PRODUCT.md, DESIGN.md dan STATUS.md. Fokusnya verifikasi host key, validasi IPC, kebocoran rahasia, konten terminal remote, lifecycle sesi, dan keamanan data SFTP. Ada dua pembacaan: satu oleh saya, satu oleh reviewer independen yang tidak diberi kesimpulan saya. Tidak ada fitur baru. Versi tetap 0.2.0 (belum dirilis). Belum ada commit.
+
+### Temuan dan perbaikan
+
+| # | Area | Lokasi | Dampak sebelum diperbaiki | Perbaikan | Verifikasi |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Konten remote / paste | `src/renderer/terminalInput.ts:46-63`, `TerminalView.tsx:77` | **Pastejacking.** xterm hanya mengubah `\r?\n` dan mengirim karakter kontrol apa adanya. Teks satu baris seperti `echo hi␛[201~…␏` menutup bracketed paste lalu Ctrl+O (bash: jalankan baris) mengeksekusinya **tanpa baris baru, jadi tanpa konfirmasi**. | Paste yang memuat karakter kontrol C0/C1/DEL (selain tab dan baris baru) memakai dialog konfirmasi yang sama. Judulnya "Paste text with control characters?" dan preview menampilkan ␛ ␏ dan sejenisnya. | Unit `asks before pasting control characters…`. GUI `e2e-gui`: dialog muncul, preview memperlihatkan `␛[201~␏`, Cancel tidak mengirim apa pun. Pada build tanpa perbaikan, 3 cek itu gagal dan teks masuk langsung ke terminal. |
+| 2 | Host key | `src/main/trust.ts:74-91`, `ssh.ts:230` | Dua tab ke host baru yang sama (Connect dua kali, atau dua profil dengan host:port sama) sama-sama menampilkan prompt first-use. Bila tab A di-trust lalu tab B menerima **key lain**, key A **tertimpa tanpa peringatan**. Ini melanggar aturan "key berubah diblokir; reset eksplisit". | `TrustStore.add` tidak pernah mengganti key berbeda yang sudah tersimpan dan mengembalikan `mismatch`. Koneksi itu berakhir "Host key changed" dengan kedua fingerprint, sebelum autentikasi. | Unit `accepting a key never replaces a different saved key`. Integrasi ssh2 `a different key trusted in another tab while the prompt was open is not replaced`: tidak ada event auth di server, dan key A tetap. Keduanya gagal pada kode lama. |
+| 3 | Konten remote / log | `src/main/ssh.ts:38-43` (sumber: deskripsi DISCONNECT ssh2, `client.js:333`) | Teks DISCONNECT dari server, yang bisa dikirim **sebelum host key diverifikasi**, menjadi alasan "Connection failed: …". Teks itu ditulis apa adanya ke xterm (bisa clear screen, prompt palsu) dan ke log main, tanpa batas panjang. | `redact()` juga membuang karakter kontrol dan memotong alasan menjadi 300 karakter. | Unit `keeps server text from driving the terminal`, gagal pada kode lama. |
+| 4 | Konten remote / URL | `TerminalView.tsx:60` (sumber: xterm `OscLinkProvider.ts:114`) | Klik link OSC 8 dari remote memunculkan `confirm()` milik xterm berisi URL pilihan server, lalu `window.open` (ditolak main). | `linkHandler` no-op: output remote tidak membuka apa pun. | `lab-ssh` (bash di WSL): link dikenali saat hover, klik tidak memunculkan dialog dan tidak membuat window. Pada build tanpa perbaikan muncul dialog "Do you want to navigate to https://example.com/?". |
+| 5 | Lifecycle / shortcut | `terminalInput.ts:24-36`, `App.tsx:271,306` | Menahan Ctrl+Shift+T membuka puluhan PowerShell. Menahan Ctrl+Shift+W atau Delete di tab menutup tab demi tab, termasuk sesi SSH aktif. Temuan review tahap 4. | Auto-repeat Ctrl+Shift+T/W/R/F dan Delete diabaikan, juga tidak diteruskan ke shell. Ctrl+Tab tetap boleh berulang. | Unit `drops auto-repeats of session shortcuts`. |
+| 6 | SFTP / ketersediaan | `src/main/sftp.ts:145-163` | `readdir` per path membaca **seluruh** isi folder ke memori main, lalu `stat` setiap symlink, baru dipotong ke 5000. Folder berisi jutaan entri (antrean mail, cache) membebani main, sehingga terminal ikut tersendat. | Folder dibaca per batch lewat handle dan berhenti setelah 20.000 entri. Handle selalu ditutup, dan batch kosong dianggap akhir. Urutan tampilan tidak berubah untuk folder ≤ 20.000 entri. | Unit `stops reading a huge folder at the cap` (server palsu sejuta entri), gagal pada kode lama. |
+| 7 | Rahasia / prompt | `TerminalView.tsx:242,253` | Password/passphrase > 1024 karakter ditolak main sebagai payload tidak valid. Kartu sudah tertutup, dan prompt menunggu 120 detik sebelum "Sign-in cancelled". | Input dibatasi `maxLength` 1024 (= batas IPC; OpenSSH juga menolak password > 1024). | Belum ada test otomatis (atribut UI). |
+| 8 | Lifecycle / transfer | `src/main/main.ts:390-392` | Quit lewat jalur selain tombol × (menu Exit di dev, `app.quit()`) membunuh sesi di `before-quit`, **sebelum** penjaga transfer di event `close` window berjalan. Akibatnya file `.simpul-part` remote tertinggal. Build terpaket tanpa menu hampir tidak terdampak. | Sesi ditutup di `will-quit`, yang berjalan setelah semua window tertutup lewat penjaga transfernya. | `e2e-gui` "window close stops all shells and app" tetap lulus. Jalur quit dari menu tidak diuji otomatis. |
+
+Temuan 3, 6, 7 dan 8 juga dilaporkan reviewer independen. Temuan 1, 2 dan 4 (sebagai cek runtime) ditemukan di pembacaan saya. Temuan 5 berasal dari review tahap 4.
+
+### Diperiksa dan tidak bermasalah
+
+- **Host key:** diverifikasi di `hostVerifier` sebelum auth pada setiap koneksi; Reconnect membuat transport baru. Re-key wajib memakai key yang sama. File trust rusak membuat koneksi gagal tertutup (fail closed). Forget dan Reset terpisah dari Connect.
+- **IPC:** `assertSender` memeriksa webContents, main frame dan URL pada semua kanal. Id harus UUID, string dan angka dibatasi. Sesi, transfer dan prompt dicek pemiliknya. SSH hanya ke profil tersimpan, dan path key harus dari dialog native.
+- **Rahasia:** tidak ada field rahasia di profil. Rahasia dibuang saat ready atau gagal, buffer key di-nol-kan, dan payload IPC tidak pernah di-log.
+- **SFTP:** nama remote disanitasi (`..\x`, `a:b` dan `CON` tidak keluar dari folder tujuan). Penulisan memakai file sementara `wx`, cek ukuran, lalu rename. Overwrite hanya setelah konfirmasi; untuk upload juga butuh posix-rename. Tujuan yang berupa symlink atau folder ditolak.
+- **Konten remote:** OSC 52 dan judul window tidak berpengaruh (diuji di bash sungguhan, lihat di bawah).
+
+### Uji yang dijalankan (hasil aktual, build final)
+
+| Uji | Hasil |
+| --- | --- |
+| `npm run lint` / `npm run typecheck` | 0 warning/error / OK |
+| `npm test` | **110/110**. Ada 6 test baru: 4 dijalankan terhadap `trust.ts`/`ssh.ts`/`sftp.ts` versi commit terakhir dan terbukti gagal di sana; 2 lainnya menguji fungsi yang sebelumnya belum ada |
+| `npm run package`, smoke `--smoke-pty` | OK, exit 0 |
+| `npm run make` | OK. `SimpulTerminal-Setup.exe` 157.013.504 byte, SHA256 `f90559b2a4ca8ceebb6303dbc4c55581882cc6943890d077af68261e07d9be8f`. Belum ditandatangani, belum dipasang ulang |
+| `e2e-gui` (PowerShell lokal) | **32/32**, 3 run. 3 cek baru untuk pastejacking |
+| `e2e-ssh` (server ssh2 lokal) | 51/51 |
+| `lab-ssh` (OpenSSH 10.2 di WSL) | **31/31**, 2 run berturut-turut. 3 cek baru: OSC 52 tidak menulis clipboard Windows, judul window tetap, klik link OSC 8 tanpa dialog dan tanpa window baru |
+| `lab-sftp` (OpenSSH di WSL) | 43/43, terminal menjawab dalam 128 ms selama transfer |
+| `lab-hostkey` (host key diganti di sshd, root WSL) | 19/19. Host key asli dipulihkan dan dicek (`SHA256:7fVQ…`) |
+| **Uji negatif** (build sementara tanpa perbaikan 1 dan 4) | `e2e-gui` 29/32: paste kontrol masuk tanpa dialog. `lab-ssh` 30/31: dialog confirm xterm muncul. Build dikembalikan, lalu package dan make diulang |
+
+**Skrip uji lokal yang diperbaiki:** `lab-ssh`, `lab-sftp` dan `lab-hostkey` kini menunggu daftar profil termuat sebelum mengklik **+ New Host** atau memilih host. Startup pertama build baru lebih lambat, sehingga sebelumnya klik bisa jatuh saat tombol masih nonaktif. Inilah penyebab "after restart the host key matches" dan "cancel sign-in fails cleanly" sesekali gagal di tahap 4.
+
+### Belum diuji / sisa risiko
+
+1. Jalur quit selain tombol × (perbaikan 8), dan pembatasan panjang input rahasia (perbaikan 7), belum diuji otomatis.
+2. Drag-and-drop teks ke terminal tidak dibaca sampai tuntas di xterm. Dugaan: diabaikan (xterm hanya memproses input `insertText`). Belum diuji.
+3. Download tanpa overwrite tetap memiliki jeda cek-lalu-rename (ditandai `shortcut:`). Dialog konflik bisa menampilkan ukuran/tanggal yang sudah berubah bila file diubah saat dialog terbuka.
+4. Hambatan tahap 4 masih berlaku: signing, Windows bersih/VM, skala lewat setting Windows sungguhan, keyboard fisik dan pembaca layar.
+
+## Tahap 4: Alur harian + build Windows (siap ditinjau, 2026-12-17)
+
+Audit alur harian: reconnect, shortcut, fokus dan keyboard, state kosong/gagal, overflow tab, serta skala 125%/150%. Temuan diperbaiki di renderer saja, tanpa perubahan di main/preload/IPC. Versi aplikasi naik ke **0.2.0** karena 0.1.0 sudah dirilis. Belum ada commit.
+
+### Perubahan
+
+1. **Overflow tab rusak lalu diperbaiki.** Dengan ±8 tab atau lebih, deretan tab mendorong tombol **+** dan **Files** keluar layar (kolom grid workspace melebar mengikuti konten). Kolom kini `minmax(0, 1fr)`: tab menggulir horizontal (scrollbar tipis 4 px dan roda mouse), sementara **+** dan **Files** tetap terlihat. Tab aktif digulir ke dalam pandangan saat dipilih atau statusnya berubah. Menu overflow (daftar tab) tidak dibuat; scroll + shortcut dianggap cukup untuk MVP.
+2. **Shortcut aplikasi** (hanya Ctrl+Tab dan kombinasi Ctrl+Shift, sehingga Ctrl+huruf tetap sampai ke shell):
+   - Ctrl+Tab / Ctrl+Shift+Tab: tab berikut/sebelumnya.
+   - Ctrl+Shift+T: tab PowerShell baru. Ctrl+Shift+W: tutup tab.
+   - Ctrl+Shift+R: Reconnect/Restart, hanya bila sesi sudah berakhir.
+   - Ctrl+Shift+F: fokus ke Search hosts.
+   - Shortcut diabaikan selama ada dialog terbuka. Tooltip dan `aria-keyshortcuts` mencantumkannya.
+3. **Navigasi keyboard.**
+   - Daftar tab mengikuti pola WAI-ARIA tabs dengan aktivasi manual: roving tabindex, panah/Home/End memindah fokus, Enter/Space membuka, Delete menutup. Tombol × tidak lagi menjadi tab stop sendiri.
+   - Sidebar: panah atas/bawah berpindah antara kolom cari dan host. Esc pada kolom cari yang kosong mengembalikan fokus ke terminal. Sebelumnya tidak ada jalan keluar dari terminal dengan keyboard selain mouse, karena Tab dikirim ke shell.
+4. **Restart untuk shell lokal.** Tab PowerShell yang keluar (`exit`) atau gagal start kini memiliki panel akhir "Process exited: code N" / "Failed" dengan tombol **Restart**, sama seperti Reconnect pada SSH. Panel host-key mismatch tetap tanpa tombol primer.
+5. Setup.exe kini bernama produk "Simpul Terminal" pada metadata file. Sebelumnya bernama "SSH and PowerShell terminal for Windows", diambil dari `description` package.json.
+6. **Node 26 LTS disepakati.** `engines.node` `>=26.13.0 <27` dan `.nvmrc` `26`. README memuat tabel shortcut dan catatan sisa uninstall.
+
+Test unit baru: pemetaan shortcut (`appShortcut`). Total **104/104**.
+
+### Versi build
+
+| Item | Nilai |
+| --- | --- |
+| Aplikasi | 0.2.0 (FileVersion/ProductVersion 0.2.0, ProductName/CompanyName "Simpul Terminal") |
+| Toolchain | Node 26.13.0, npm 12.2.1, Windows 11 Home 10.0.26300 x64 |
+| Dependency utama | electron 45.7.0, @electron-forge/cli 8.1.1, vite 8.4.4, react 19.3.1, typescript 6.0.3, node-pty 1.1.0, ssh2 1.17.0, @xterm/xterm 6.0.0, vitest 5.1.2, oxlint 1.98.0 (tidak berubah dari tahap 3) |
+| Exe packaged | `out\Simpul Terminal-win32-x64\SimpulTerminal.exe` |
+| Installer | `out\make\squirrel.windows\x64\SimpulTerminal-Setup.exe`, 157.012.992 byte, SHA256 `df8f7a7eeb84d61063c9bc3bd33e21a83b9a5b191222daeec92d33b3d3bc9e72` |
+| Paket Squirrel | `SimpulTerminal-0.2.0-full.nupkg` (156.095.414 byte) dan `RELEASES` di folder yang sama. Tidak dipakai: auto-update tidak dipasang |
+| Exe terinstal | `%LOCALAPPDATA%\SimpulTerminal\app-0.2.0\SimpulTerminal.exe` (dibuka lewat stub `%LOCALAPPDATA%\SimpulTerminal\SimpulTerminal.exe` dari shortcut) |
+| Signing | **Tidak ditandatangani.** `Get-AuthenticodeSignature`: NotSigned untuk Setup.exe dan exe terinstal. Signing key tidak diakses |
+
+Rilis belum dipublikasikan. Release `v0.1.0` di GitHub tetap berisi installer 0.1.0.
+
+### Uji yang sudah dijalankan (hasil aktual, mesin dev, bukan Windows bersih)
+
+| Uji | Hasil |
+| --- | --- |
+| `npm ci` | OK, 12 s |
+| `npm run lint` / `npm run typecheck` | 0 warning/error / OK |
+| `npm test` | 104/104 |
+| `npm run make` | OK, 81 s |
+| `npm audit --omit=dev` | 0 kerentanan runtime. Advisory `tar`/`glob` di electron-winstaller (khusus build) masih ada, lihat tahap 1 |
+| Smoke `--smoke-pty` (packaged dan terinstal) | exit 0 pada keduanya |
+| `e2e-gui` (packaged) | 29/29, 4 run berturut-turut. 8 cek baru: Ctrl+Shift+T, `exit` → panel Restart, Ctrl+Shift+R, Ctrl+Shift+F lalu Esc, 12 tab menggulir dengan tab aktif dan **+** tetap terlihat, panah + Enter di daftar tab, Ctrl+Shift+W. Cek lama tetap: Unicode, Ctrl+C, paste multiline, dua tab, resize, cleanup proses saat tab dan window ditutup |
+| `e2e-ssh` (server ssh2 lokal) | 51/51 |
+| `lab-ssh` (OpenSSH 10.2 di WSL) | 28/28 pada packaged. Satu run 27/28 dan satu run berhenti di tengah: WSL sedang mati karena idle, lalu pulih tanpa perubahan kode |
+| `lab-sftp` (OpenSSH di WSL) | 43/43, terminal menjawab dalam 127 ms selama transfer |
+| **Host key berubah di sshd sungguhan** (`lab-hostkey`, root WSL) | 19/19. Rinciannya di bawah |
+| Instalasi `Setup.exe --silent` | exit 0, 12 s, tanpa admin. Entri Apps "Simpul Terminal 0.2.0", publisher "Simpul Terminal", shortcut Desktop dan Start Menu |
+| Dari aplikasi terinstal | smoke exit 0, `e2e-gui` 29/29 (satu run sebelumnya 26/29 karena PowerShell lambat, seperti tahap 3), `lab-ssh` 28/28 |
+| Startup dan memori (terinstal) | Window muncul ±0,6 s. Idle: 4 proses, working set 340 MB, private 199 MB. Ukuran instalasi 510 MB (termasuk salinan nupkg 156 MB) |
+| Ikon | Ikon Simpul pada exe terinstal, stub, Setup.exe, shortcut dan entri Apps (diekstrak 32 dan 16 px) |
+| Uninstall (`Update.exe --uninstall`, dua kali) | exit 0. Entri Apps, shortcut dan proses hilang. Sisa: `%LOCALAPPDATA%\SimpulTerminal` (`.dead`, `Update.exe`, `app-0.2.0\squirrel.exe`, `v8_context_snapshot.bin`, ±4,8 MB) dan folder Start Menu kosong. Instalasi ulang di atas sisa ini berjalan normal. Sisa dihapus manual setelah uji |
+| Skala 125% dan 150% | Flag `--force-device-scale-factor` (bukan setting display Windows), window 1280×800 DIP (125%) dan 1280×688 DIP (150%, area kerja layar 1080p). Empty state, dialog New Host, PowerShell + Unicode, 12 tab, panel Restart, prompt host key, panel Files SSH, Disconnected dan Connection failed: tidak ada teks terpotong atau tombol tertutup |
+
+**Host key berubah, diuji terhadap OpenSSH di WSL** (`node scripts/lab-hostkey.mjs <exe>` dengan `LAB_PASS`, memakai `wsl -u root`):
+- Host key server dicadangkan, lalu dibuat ulang (`ssh-keygen -A`) dan sshd direstart.
+- Connect: status Failed, panel "Host key changed" menampilkan fingerprint lama dan baru. Tidak muncul prompt password, dan journal sshd tidak mencatat percobaan autentikasi. Ctrl+Shift+R tetap terblokir.
+- **Forget trusted key…**: dialog menampilkan fingerprint tersimpan dan tidak menyambung. Reconnect berikutnya meminta trust untuk fingerprint baru, lalu Connected.
+- Sesi dibunuh di server: Disconnected, lalu Ctrl+Shift+R menyambung lagi. sshd dihentikan: koneksi baru "Connection refused"; setelah sshd jalan lagi, Reconnect berhasil. Sesi yang sudah terbuka tetap hidup saat service dihentikan, sesuai perilaku OpenSSH.
+- **Host key asli dipulihkan** dan diverifikasi: `SHA256:7fVQlHopyTRXQYTYGkDu7FF6VWipCyKT6h5bI4xNbiw`, sshd aktif.
+
+### Reproduksi
+
+```powershell
+nvm use 26            # atau Node 26.13+ lain
+npm ci; npm run lint; npm run typecheck; npm test
+npm run make
+& "out\make\squirrel.windows\x64\SimpulTerminal-Setup.exe" --silent
+& "$env:LOCALAPPDATA\SimpulTerminal\app-0.2.0\SimpulTerminal.exe" --smoke-pty; $LASTEXITCODE   # 0
+# GUI: Open PowerShell → Get-Location, ping -t 127.0.0.1 lalu Ctrl+C, paste dua baris (dialog),
+#      exit → Restart, Ctrl+Shift+T ×12 (tab menggulir), host SSH → trust → Connected → Files
+& "$env:LOCALAPPDATA\SimpulTerminal\Update.exe" --uninstall
+```
+
+Skala tanpa mengubah setting Windows: `SimpulTerminal.exe --force-device-scale-factor=1.5`.
+
+### Belum diuji
+
+1. **Windows bersih/VM.** Install, run dan uninstall hanya diuji di mesin dev (Node, WSL dan Windows Terminal terpasang, SAC mati). Belum ada bukti untuk mesin tanpa runtime tambahan, dan SmartScreen belum diuji dengan file yang diunduh dari internet.
+2. Skala lewat setting display Windows sungguhan (125%/150%, termasuk perpindahan monitor dengan DPI berbeda). Yang diuji hanya flag Electron.
+3. Keyboard fisik dan pembaca layar. Shortcut dan navigasi diuji dengan input DevTools protocol.
+4. Ikon pada taskbar, Alt+Tab, dan Explorer dengan tampilan besar.
+5. Installer dari halaman Release GitHub belum dipasang ulang untuk diuji.
+
+### Hambatan dan temuan untuk tahap berikutnya
+
+1. **Signing.** Build tidak ditandatangani. SmartScreen akan memperingatkan, dan Smart App Control memblokirnya (tahap 1). Perlu keputusan sertifikat sebelum distribusi luas.
+2. **Sisa uninstall Squirrel** diterima untuk MVP dan didokumentasikan di README. Menghapusnya butuh maker lain (MSIX/WiX).
+3. **`e2e-gui` masih kadang gagal** di mesin ini (2 dari ±10 run tahap ini) karena PowerShell membalas lebih lambat dari batas tunggu. Perilakunya sama seperti tahap 3, dan run ulang lulus.
+4. **WSL mati saat idle**, walaupun sshd aktif, sehingga localhost relay menolak koneksi. Uji lab harus menjaga distro tetap hidup (`wsl -d Ubuntu-26.04 -- sleep …`).
+5. Menu overflow tab belum ada (lihat Perubahan 1).
+
 ## Tahap 3: SFTP (siap ditinjau, 2026-12-17)
 
 Panel **Files** pada tab SSH yang terhubung: navigasi folder, upload, download, progres, cancel dan konfirmasi overwrite. SFTP memakai koneksi SSH tab itu sendiri, yang host key-nya sudah diverifikasi saat connect. Tidak ada dependency baru: SFTP memakai ssh2 1.17.0 yang sudah ada. Uji otomatis berjalan terhadap server SFTP in-process (ssh2.Server dengan subsystem SFTP di folder sementara), dan uji GUI berjalan terhadap OpenSSH 10.2 di WSL (43/43). Belum ada commit.

@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { LIMITS, type HostKeyMismatch, type ShellId, type SshPrompt } from '../shared/ipc';
-import { chunkText, isMultiline, keyAction } from './terminalInput';
+import { chunkText, keyAction, needsPasteConfirm } from './terminalInput';
 
 export type TabTarget = { kind: 'local'; shell: ShellId } | { kind: 'ssh'; profileId: string };
 
@@ -55,6 +55,9 @@ export function TerminalView({ target, active, onStatus, onSession, confirmPaste
       scrollback: 5000,
       cursorBlink: true,
       theme: THEME,
+      // Remote OSC 8 links would otherwise show xterm's own confirm() and try window.open (denied
+      // in main). Remote output never opens anything.
+      linkHandler: { activate: () => undefined },
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
@@ -71,7 +74,7 @@ export function TerminalView({ target, active, onStatus, onSession, confirmPaste
 
     const paste = async (text: string) => {
       if (!text || !id) return;
-      if (isMultiline(text)) {
+      if (needsPasteConfirm(text)) {
         const ok = await props.current.confirmPaste(text);
         // Refocus after React has removed the dialog, which otherwise leaves focus on <body>.
         requestAnimationFrame(() => term.focus());
@@ -209,6 +212,8 @@ export function TerminalView({ target, active, onStatus, onSession, confirmPaste
   );
 }
 
+// Secret inputs stop at LIMITS.secretChars: main drops a longer answer as an invalid payload, which
+// would leave the prompt waiting until it times out. OpenSSH refuses passwords over 1024 anyway.
 function PromptCard({ prompt, autoFocus, onAnswer }: { prompt: SshPrompt; autoFocus: boolean; onAnswer(v: boolean | string | null): void }) {
   const [secret, setSecret] = useState('');
   const submit = (e: FormEvent) => {
@@ -234,7 +239,7 @@ function PromptCard({ prompt, autoFocus, onAnswer }: { prompt: SshPrompt; autoFo
           {prompt.retry && <p className="warning-text">The password was not accepted. Try again.</p>}
           <label>
             Password
-            <input type="password" autoComplete="off" autoFocus={autoFocus} value={secret} onChange={(e) => setSecret(e.target.value)} />
+            <input type="password" autoComplete="off" autoFocus={autoFocus} maxLength={LIMITS.secretChars} value={secret} onChange={(e) => setSecret(e.target.value)} />
           </label>
         </>
       )}
@@ -245,7 +250,7 @@ function PromptCard({ prompt, autoFocus, onAnswer }: { prompt: SshPrompt; autoFo
           {prompt.retry && <p className="warning-text">The passphrase is wrong. Try again.</p>}
           <label>
             Passphrase
-            <input type="password" autoComplete="off" autoFocus={autoFocus} value={secret} onChange={(e) => setSecret(e.target.value)} />
+            <input type="password" autoComplete="off" autoFocus={autoFocus} maxLength={LIMITS.secretChars} value={secret} onChange={(e) => setSecret(e.target.value)} />
           </label>
         </>
       )}

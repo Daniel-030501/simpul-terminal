@@ -180,6 +180,25 @@ describe('SSH host key verification happens before authentication', () => {
     r.t.kill();
   });
 
+  it('a different key trusted in another tab while the prompt was open is not replaced', async () => {
+    lab = await startServer(hostB.private);
+    const ep = canonicalEndpoint('127.0.0.1', lab.port);
+    const trust = store();
+    const r = run({}, trust, {}, lab.events, {
+      // Two tabs to a new host: the other tab's Trust (key A) lands before this one's (key B).
+      ask: async (prompt) => {
+        if (prompt.kind !== 'hostkey') return new Promise(() => undefined);
+        await trust.add(ep, blob(hostA.public));
+        return true as never;
+      },
+    });
+    await r.until(() => r.exited());
+    const s = r.last();
+    expect(s?.kind === 'failed' && s.hostKey).toMatchObject({ expected: fingerprint(blob(hostA.public)), actual: fingerprint(blob(hostB.public)) });
+    expect(lab.events.filter((e) => e.startsWith('auth:'))).toEqual([]);
+    expect(await trust.check(ep, blob(hostA.public))).toEqual({ kind: 'match' });
+  });
+
   it('a changed key is blocked before authentication, with both fingerprints, until reset', async () => {
     lab = await startServer(hostB.private);
     const ep = canonicalEndpoint('127.0.0.1', lab.port);

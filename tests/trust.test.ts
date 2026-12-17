@@ -72,6 +72,18 @@ describe('TrustStore', () => {
     expect(await restarted.check(canonicalEndpoint('lab.local', 2222), ed)).toEqual({ kind: 'unknown' });
   });
 
+  it('accepting a key never replaces a different saved key (only forget does)', async () => {
+    const file = path.join(dir, 'host-trust.json');
+    const ed = await fixture('hostkey_ed25519.pub');
+    const rsa = await fixture('hostkey_rsa.pub');
+    const store = new TrustStore(trustFile(file));
+    expect(await store.add('[a]:22', ed)).toEqual({ kind: 'match' });
+    const second = await store.add('[a]:22', rsa);
+    expect(second.kind === 'mismatch' && second.entry.fingerprint).toBe(fingerprint(ed));
+    expect(await new TrustStore(trustFile(file)).check('[a]:22', ed)).toEqual({ kind: 'match' });
+    expect(await store.add('[a]:22', ed)).toEqual({ kind: 'match' });
+  });
+
   it('forget is explicit and only removes that endpoint', async () => {
     const file = path.join(dir, 'host-trust.json');
     const ed = await fixture('hostkey_ed25519.pub');
@@ -107,5 +119,13 @@ describe('redact', () => {
     expect(out).not.toContain('hunter2');
     expect(out).not.toContain('abc');
     expect(out).toContain('***');
+  });
+
+  it('keeps server text from driving the terminal: no control characters, bounded length', () => {
+    // A DISCONNECT description can arrive before the host key is checked and is written into xterm.
+    const out = redact('bye\x1b[2J\x1b]8;;https://evil.example\x07click\x1b]8;;\x07\r\nfake prompt$ ' + 'x'.repeat(1000), []);
+    expect(out).not.toMatch(/\p{Cc}/u);
+    expect(out.startsWith('bye [2J ]8;;https://evil.example click ]8;; fake prompt$')).toBe(true);
+    expect([...out].length).toBe(301); // 300 characters and an ellipsis
   });
 });

@@ -1,3 +1,4 @@
+import type { KeyboardEvent, RefObject } from 'react';
 import type { ProfilesResult, ShellId, ShellInfo } from '../shared/ipc';
 import type { Profile } from '../shared/profile';
 import logoUrl from '../../assets/brand/Simpul-Terminal.svg';
@@ -16,6 +17,9 @@ interface Props {
   onDelete(p: Profile): void;
   onForgetKey(p: Profile): void;
   onResetStore(): void;
+  searchRef: RefObject<HTMLInputElement | null>;
+  /** Escape in an empty search returns to the terminal. */
+  onLeave(): void;
 }
 
 export const hostLabel = (p: Profile) => `${p.username}@${p.host}${p.port === 22 ? '' : `:${p.port}`}`;
@@ -25,24 +29,42 @@ function matches(p: Profile, q: string) {
   return !needle || [p.name, p.host, p.username, p.group].some((v) => v.toLowerCase().includes(needle));
 }
 
+// Up/Down move between the search box and the shells and hosts below it.
+function moveFocus(e: KeyboardEvent<HTMLElement>) {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('input.search, button.host')];
+  const i = items.indexOf(e.target as HTMLElement);
+  const next = i < 0 ? undefined : items[e.key === 'ArrowDown' ? i + 1 : i - 1];
+  if (!next) return;
+  e.preventDefault();
+  next.focus();
+}
+
 export function Sidebar(props: Props) {
   const { shells, profiles, query, selectedId } = props;
   const list = profiles?.ok ? profiles.profiles.filter((p) => matches(p, query)) : [];
   const groups = [...new Set(list.map((p) => p.group))].toSorted((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)));
 
   return (
-    <aside className="sidebar" aria-label="Hosts">
+    <aside className="sidebar" aria-label="Hosts" onKeyDown={moveFocus}>
       <div className="brand">
         <img src={logoUrl} alt="" width={24} height={24} />
         <span>Simpul Terminal</span>
       </div>
       <input
+        ref={props.searchRef}
         className="search"
         type="search"
         placeholder="Search hosts"
         aria-label="Search hosts"
+        aria-keyshortcuts="Control+Shift+F"
+        title="Search hosts (Ctrl+Shift+F)"
         value={query}
         onChange={(e) => props.onQuery(e.target.value)}
+        onKeyDown={(e) => {
+          // A non-empty box is cleared by Escape itself.
+          if (e.key === 'Escape' && !query) props.onLeave();
+        }}
         disabled={!profiles?.ok}
       />
 

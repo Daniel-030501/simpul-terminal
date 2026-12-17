@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { ProfilesResult, ShellId, ShellInfo, TransferInfo } from '../shared/ipc';
 import type { Profile } from '../shared/profile';
 import logoUrl from '../../assets/brand/Simpul-Terminal.svg';
@@ -7,7 +7,7 @@ import { ProfileForm } from './ProfileForm';
 import { SftpPanel, type ConfirmRequest, type TransferView } from './SftpPanel';
 import { Sidebar, hostLabel } from './Sidebar';
 import { TerminalView, type TabStatus, type TabTarget } from './TerminalView';
-import { lineCount } from './terminalInput';
+import { appShortcut, hasControlChars, lineCount, showControls, type AppShortcut } from './terminalInput';
 
 interface Tab {
   key: string;
@@ -42,6 +42,9 @@ function statusText(t: Tab): string {
       return 'Failed';
   }
 }
+
+/** The session is over: Reconnect (SSH) or Restart (local) starts a new one. */
+const hasEnded = (t: Tab) => t.status.kind === 'failed' || t.status.kind === 'disconnected' || t.status.kind === 'exited';
 
 export function App() {
   const [shells, setShells] = useState<ShellInfo[]>([]);
@@ -237,26 +240,75 @@ export function App() {
       },
     });
 
-  // Ctrl+Tab / Ctrl+Shift+Tab switch tabs, even while the terminal has focus.
+  const active = tabs.find((t) => t.key === activeKey);
+  const defaultShell: ShellId = 'powershell';
+  const canOpenDefault = shells.some((s) => s.id === defaultShell);
+
+  // Shortcuts work while the terminal has focus. The handler is registered once and reads the
+  // latest state through this ref; it returns false to leave the key to the terminal.
+  const searchRef = useRef<HTMLInputElement>(null);
+  const shortcut = useRef<(a: AppShortcut) => boolean>(() => false);
+  useLayoutEffect(() => {
+    shortcut.current = (a) => {
+      const ts = tabsRef.current;
+      const i = ts.findIndex((t) => t.key === activeKey);
+      const cur = ts[i];
+      switch (a) {
+        case 'next-tab':
+        case 'prev-tab':
+          if (ts.length < 2) return false;
+          setActiveKey(ts[(i + (a === 'prev-tab' ? -1 : 1) + ts.length) % ts.length]!.key);
+          return true;
+        case 'new-tab':
+          if (canOpenDefault) openShell(defaultShell);
+          return canOpenDefault;
+        case 'close-tab':
+          if (cur) closeTab(cur.key);
+          return !!cur;
+        case 'search':
+          searchRef.current?.focus();
+          return true;
+        case 'held':
+          return true;
+        case 'restart':
+          // Only once the session has ended; otherwise the key goes to the shell.
+          if (!cur || !hasEnded(cur)) return false;
+          reconnect(cur.key);
+          return true;
+      }
+    };
+  });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.altKey || e.key !== 'Tab') return;
-      const ts = tabsRef.current;
-      if (ts.length < 2) return;
+      const a = appShortcut(e);
+      // An open dialog owns the keyboard.
+      if (!a || document.querySelector('dialog[open]') || !shortcut.current(a)) return;
       e.preventDefault();
       e.stopPropagation();
-      setActiveKey((cur) => {
-        const i = ts.findIndex((t) => t.key === cur);
-        return ts[(i + (e.shiftKey ? -1 : 1) + ts.length) % ts.length]!.key;
-      });
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
-  const active = tabs.find((t) => t.key === activeKey);
-  const defaultShell: ShellId = 'powershell';
-  const canOpenDefault = shells.some((s) => s.id === defaultShell);
+  // Many tabs scroll sideways: keep the active one in view (again when its status text changes
+  // its width), and let the mouse wheel scroll them.
+  const activeStatus = active ? statusText(active) : '';
+  useEffect(() => {
+    if (activeKey && activeStatus) document.getElementById(`tab-${activeKey}`)?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeKey, activeStatus]);
+
+  // Tab list keys (WAI-ARIA tabs, manual activation): arrows/Home/End move focus, Enter or Space
+  // opens the tab, Delete closes it.
+  const onTabKey = (e: ReactKeyboardEvent<HTMLButtonElement>, i: number) => {
+    const n = tabs.length;
+    const to = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+    if (e.key === 'Delete') {
+      if (!e.repeat) closeTab(tabs[i]!.key);
+    }
+    else if (to !== undefined) document.getElementById(`tab-${tabs[to]!.key}`)?.focus();
+    else return;
+    e.preventDefault();
+  };
   const groups = profiles?.ok ? [...new Set(profiles.profiles.map((p) => p.group).filter(Boolean))].toSorted() : [];
 
   return (
@@ -275,12 +327,21 @@ export function App() {
         onDelete={deleteProfile}
         onForgetKey={(p) => void forgetKey(p.id, p.name)}
         onResetStore={resetProfiles}
+        searchRef={searchRef}
+        onLeave={() => document.querySelector<HTMLElement>('[role=tabpanel]:not([hidden]) .xterm-helper-textarea')?.focus()}
       />
 
       <main className="workspace">
         <div className="tabbar">
-          <div className="tabs" role="tablist" aria-label="Sessions">
-            {tabs.map((t) => (
+          <div
+            className="tabs"
+            role="tablist"
+            aria-label="Sessions"
+            onWheel={(e) => {
+              if (e.deltaY && !e.deltaX) e.currentTarget.scrollLeft += e.deltaY;
+            }}
+          >
+            {tabs.map((t, i) => (
               <div key={t.key} className={`tab${t.key === activeKey ? ' active' : ''}`}>
                 <button
                   type="button"
@@ -288,14 +349,19 @@ export function App() {
                   id={`tab-${t.key}`}
                   aria-selected={t.key === activeKey}
                   aria-controls={`panel-${t.key}`}
+                  aria-keyshortcuts="Delete"
+                  tabIndex={t.key === activeKey ? 0 : -1}
                   className="tab-label"
+                  title={`${t.title} · ${t.detail}`}
                   onClick={() => setActiveKey(t.key)}
+                  onKeyDown={(e) => onTabKey(e, i)}
                 >
                   <span className={`dot ${t.status.kind}${t.status.kind === 'starting' && t.status.attention ? ' attention' : ''}`} aria-hidden="true" />
                   <span className="tab-title">{t.title}</span>
                   <span className="tab-status">{statusText(t)}</span>
                 </button>
-                <button type="button" className="tab-close" aria-label={`Close ${t.title}`} onClick={() => closeTab(t.key)}>
+                {/* Keyboard users close with Delete on the tab or Ctrl+Shift+W, so the tab order stays short. */}
+                <button type="button" className="tab-close" tabIndex={-1} aria-label={`Close ${t.title}`} title="Close (Ctrl+Shift+W)" onClick={() => closeTab(t.key)}>
                   ×
                 </button>
               </div>
@@ -313,7 +379,15 @@ export function App() {
               Files
             </button>
           )}
-          <button type="button" className="icon-button" aria-label="Open PowerShell" title="Open PowerShell" disabled={!canOpenDefault} onClick={() => openShell(defaultShell)}>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Open PowerShell"
+            aria-keyshortcuts="Control+Shift+T"
+            title="Open PowerShell (Ctrl+Shift+T)"
+            disabled={!canOpenDefault}
+            onClick={() => openShell(defaultShell)}
+          >
             +
           </button>
         </div>
@@ -344,7 +418,7 @@ export function App() {
                   onSession={(id) => setSession(t.key, id)}
                   confirmPaste={(text) => confirmPaste(t.title, text)}
                 />
-                {t.target.kind === 'ssh' && (t.status.kind === 'failed' || t.status.kind === 'disconnected') && (
+                {hasEnded(t) && (
                   <EndPanel
                     tab={t}
                     onReconnect={() => reconnect(t.key)}
@@ -413,7 +487,13 @@ export function App() {
 
       {pastePending && (
         <ConfirmDialog
-          title={lineCount(pastePending.text) === 1 ? 'Paste text with a line break?' : `Paste ${lineCount(pastePending.text)} lines?`}
+          title={
+            hasControlChars(pastePending.text)
+              ? 'Paste text with control characters?'
+              : lineCount(pastePending.text) === 1
+                ? 'Paste text with a line break?'
+                : `Paste ${lineCount(pastePending.text)} lines?`
+          }
           confirmLabel="Paste"
           body={<PastePreview text={pastePending.text} title={pastePending.title} />}
           onDone={(ok) => {
@@ -428,11 +508,12 @@ export function App() {
 
 function PastePreview({ text, title }: { text: string; title: string }): ReactNode {
   const lines = lineCount(text);
-  const preview = text.split(/\r\n|\r|\n/).slice(0, 6).join('\n') + (lines > 6 ? '\n…' : '');
+  const preview = showControls(text.split(/\r\n|\r|\n/).slice(0, 6).join('\n')) + (lines > 6 ? '\n…' : '');
   return (
     <>
       <p>
         The text will be sent to <strong>{title}</strong>. Each line may run as a command.
+        {hasControlChars(text) && ' It contains control characters (shown as ␛ and similar), which can run a command without a line break.'}
       </p>
       <pre className="paste-preview">{preview}</pre>
     </>
@@ -441,8 +522,14 @@ function PastePreview({ text, title }: { text: string; title: string }): ReactNo
 
 function EndPanel({ tab, onReconnect, onForgetKey, onResetTrust }: { tab: Tab; onReconnect(): void; onForgetKey(): void; onResetTrust(): void }) {
   const s = tab.status;
-  if (s.kind !== 'failed' && s.kind !== 'disconnected') return null;
+  if (s.kind !== 'failed' && s.kind !== 'disconnected' && s.kind !== 'exited') return null;
   const hostKey = s.kind === 'failed' ? s.hostKey : undefined;
+  const again = tab.target.kind === 'ssh' ? 'Reconnect' : 'Restart';
+  const restart = (
+    <button type="button" className={hostKey ? undefined : 'primary'} aria-keyshortcuts="Control+Shift+R" title={`${again} (Ctrl+Shift+R)`} onClick={onReconnect}>
+      {again}
+    </button>
+  );
   return (
     <div className={`end-panel${s.kind === 'failed' ? ' failed' : ''}`} role="status">
       {hostKey ? (
@@ -465,15 +552,14 @@ function EndPanel({ tab, onReconnect, onForgetKey, onResetTrust }: { tab: Tab; o
             <button type="button" onClick={onForgetKey}>
               Forget trusted key…
             </button>
-            <button type="button" onClick={onReconnect}>
-              Reconnect
-            </button>
+            {restart}
           </div>
         </>
       ) : (
         <>
           <p>
-            <strong>{s.kind === 'failed' ? 'Connection failed' : 'Disconnected'}:</strong> {s.reason}
+            <strong>{s.kind === 'exited' ? 'Process exited' : s.kind === 'disconnected' ? 'Disconnected' : tab.target.kind === 'ssh' ? 'Connection failed' : 'Failed'}:</strong>{' '}
+            {s.kind === 'exited' ? `code ${s.code}` : s.reason}
           </p>
           <div className="dialog-actions start">
             {s.kind === 'failed' && s.trustStoreBroken && (
@@ -481,9 +567,7 @@ function EndPanel({ tab, onReconnect, onForgetKey, onResetTrust }: { tab: Tab; o
                 Reset trusted keys…
               </button>
             )}
-            <button type="button" className="primary" onClick={onReconnect}>
-              Reconnect
-            </button>
+            {restart}
           </div>
         </>
       )}
