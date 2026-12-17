@@ -42,11 +42,18 @@ export function listShells(): ShellInfo[] {
     .map((id) => ({ id, label: LABELS[id] }));
 }
 
-function childEnv(): Record<string, string> {
+/** PowerShell 7 module folders (`\PowerShell\…`, Store `\Microsoft.PowerShell_…\`), not `\WindowsPowerShell\`. */
+const PS7_MODULES = /\\(powershell|microsoft\.powershell_[^\\]*)\\/i;
+
+export function childEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
+  for (const [k, v] of Object.entries(source)) {
     // ELECTRON_* (e.g. ELECTRON_RUN_AS_NODE) would break Electron apps started from the shell.
-    if (v !== undefined && !k.startsWith('ELECTRON_')) env[k] = v;
+    if (v === undefined || k.startsWith('ELECTRON_')) continue;
+    // Started from pwsh 7, this app inherits its module folders. Windows PowerShell 5.1 would then
+    // load pwsh's PSReadLine, which fails (and under a Restricted policy leaves no line editing).
+    // pwsh adds its own folders back at startup.
+    env[k] = /^psmodulepath$/i.test(k) ? v.split(';').filter((p) => !PS7_MODULES.test(p)).join(';') : v;
   }
   return env;
 }

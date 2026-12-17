@@ -400,6 +400,8 @@ export function App() {
 
       {confirm && (
         <ConfirmDialog
+          // A dialog replacing another is a new modal: focus and screen-reader announcement run again.
+          key={confirm.title}
           {...confirm}
           onDone={(ok) => {
             ask(null);

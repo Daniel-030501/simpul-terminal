@@ -37,15 +37,15 @@ Panel **Files** pada tab SSH yang terhubung: navigasi folder, upload, download, 
 | `tests/sftp.test.ts` (server SFTP ssh2 in-process di folder sementara; `RENAME` menolak target seperti OpenSSH) | Round-trip nama Unicode, file 0 byte dan file 24 MiB dengan SHA-256 sama. Request ≤ 32 KiB dan ≤ 16 berjalan bersamaan. Nama 255 byte di folder 12 tingkat. Download ke path lokal > 260 karakter. Folder dan file hilang ditolak sebelum data bergerak. Konflik: tanpa posix-rename ditolak dan file lama utuh; dengan posix-rename diganti setelah konfirmasi (pemilik lain tidak bisa menjawab, dan jawaban hanya sekali). File yang muncul selama upload dipertahankan. Konflik lokal: "tidak" mempertahankan file, "ya" mengganti. Tujuan duplikat ditolak. Cancel menghapus file sementara (cancel dari pemilik lain diabaikan). Tutup tab menunggu cleanup. Koneksi putus saat upload → "Connection closed" + path file sisa yang memang ada. Hapus ditolak → path file sisa. Putus saat download → file sementara lokal terhapus. Progres ≤ ±10/detik |
 | `tests/ssh.test.ts` | +SFTP ditolak sebelum connect dan setelah host key ditolak; +reset TCP setelah sign-in → Disconnected "Connection lost" |
 | `npm run package` / `npm run smoke` | OK / exit 0 |
-| `npm run e2e` / `npm run e2e:ssh` (regresi) | 21/21 / 51/51 |
-| `npm run lab:ssh` (regresi tahap 2, lewat `localhost:22`) | 28/28 |
-| `npm run lab:sftp` (baru, lihat di bawah) | **43/43** |
+| `node scripts/e2e-gui.mjs` / `node scripts/e2e-ssh.mjs` (regresi) | 21/21 / 51/51 |
+| `node scripts/lab-ssh.mjs` (regresi tahap 2, lewat `localhost:22`) | 28/28 |
+| `node scripts/lab-sftp.mjs` (baru, lihat di bawah) | **43/43** |
 
 `npm run make` dan install/uninstall **tidak diulang** di tahap 3. Perubahan hanya di kode aplikasi (tanpa dependency atau packaging baru), dan semua uji GUI berjalan pada exe hasil `npm run package`.
 
 ### Uji lab SFTP: OpenSSH 10.2 di WSL (dijalankan 2026-12-17)
 
-`LAB_PASS=… npm run lab:sftp -- <exe>` (`scripts/lab-sftp.mjs`, exe packaged, `--user-data-dir` sementara). File uji dibuat di `~/sftp-lab` milik akun lab `simpullab` dan di folder temp Windows, lalu dihapus di akhir. Dialog native diisi lewat pesan Win32 (`scripts/pick-file.ps1`, kini juga untuk folder picker dan tombol message box). Hasil **43/43**:
+`LAB_PASS=… node scripts/lab-sftp.mjs <exe>` (`scripts/lab-sftp.mjs`, exe packaged, `--user-data-dir` sementara). File uji dibuat di `~/sftp-lab` milik akun lab `simpullab` dan di folder temp Windows, lalu dihapus di akhir. Dialog native diisi lewat pesan Win32 (`scripts/pick-file.ps1`, kini juga untuk folder picker dan tombol message box). Hasil **43/43**:
 
 - Panel tersembunyi sampai tombol Files ditekan. Panel membuka home, Enter membuka folder, folder tampil lebih dulu, nama Unicode tampil, dan state folder kosong muncul.
 - Download lewat folder picker native: nama Unicode (SHA-256 sama), file 0 byte, dan file **200 MiB** (progres terlihat, terminal menjawab `echo` dalam ±125 ms, SHA-256 sama).
@@ -57,7 +57,7 @@ Panel **Files** pada tab SSH yang terhubung: navigasi folder, upload, download, 
 - Tab ditutup saat upload: konfirmasi muncul, file sementara di server terhapus, dan sesi SSH berakhir.
 - Window ditutup (WM_CLOSE, seperti tombol ×) saat upload: message box native muncul, "Cancel transfers and close" → aplikasi keluar, tidak ada file sementara di kedua sisi, tidak ada sesi tersisa. Password tidak muncul di output aplikasi.
 
-Lab ini memakai **alamat VM WSL** (`hostname -I`, mis. `172.31.134.75:22`), bukan `localhost:22`. Pada percobaan awal lewat `localhost`, relay localhost WSL (mode NAT) memutus koneksi di tengah download 200 MiB, lalu berhenti meneruskan port 22 selama beberapa menit. Engine yang sama lewat alamat VM mengunduh 200 MiB dalam ±4,7 detik dengan SHA-256 sama. Selain itu, OpenSSH 10 (`PerSourcePenalties`) sempat menolak koneksi sementara setelah banyak sesi diputus paksa dan probe auth gagal. Bila `lab:*` gagal di langkah connect, tunggu beberapa menit.
+Lab ini memakai **alamat VM WSL** (`hostname -I`, mis. `172.31.134.75:22`), bukan `localhost:22`. Pada percobaan awal lewat `localhost`, relay localhost WSL (mode NAT) memutus koneksi di tengah download 200 MiB, lalu berhenti meneruskan port 22 selama beberapa menit. Engine yang sama lewat alamat VM mengunduh 200 MiB dalam ±4,7 detik dengan SHA-256 sama. Selain itu, OpenSSH 10 (`PerSourcePenalties`) sempat menolak koneksi sementara setelah banyak sesi diputus paksa dan probe auth gagal. Bila `lab-*.mjs` gagal di langkah connect, tunggu beberapa menit.
 
 ### Setelah review tahap 3 (2026-12-17)
 
@@ -77,6 +77,36 @@ Temuan 5–6 (satu baris mati dan field yang tidak dibaca) dibiarkan.
 - Renderer menunggu `document.fonts.load` sebelum render, karena xterm mengukur lebar sel sekali saat terminal dibuka. Bila font gagal dimuat, fallback ke Cascadia Mono lalu Consolas. Ligature tidak aktif di xterm.
 
 Uji setelah perubahan: lint dan typecheck bersih, `npm test` **99/99**, `npm run package` OK, smoke exit 0, `e2e` 21/21, `e2e:ssh` 51/51, `npm audit --omit=dev` 0 kerentanan. Font dicek lewat screenshot `e2e:ssh`. `lab:sftp`, `lab:ssh` dan `npm run make` tidak diulang.
+
+### Rilis v0.1.0 di GitHub (2026-12-17)
+
+- Repo `Daniel-030501/simpul-terminal` (public), branch `main`, commit `a2cf9fc`. Author memakai email noreply GitHub.
+- Release `v0.1.0` berisi `SimpulTerminal-Setup.exe` 157.012.480 byte, SHA256 `cb2f9460b512ba9ec5c362928c87688a57dc48aa10c8f4a66fe646ed3aaa8370`. Installer tidak masuk repo, karena GitHub menolak file > 100 MB di git.
+- **Tetap lokal** (di `.gitignore`): `scripts/e2e-*.mjs`, `scripts/lab-*.mjs`, `scripts/pick-file.ps1`, `CLAUDE.md` dan `CLAUDE-CODE-PROMPTS.md`. Uji GUI dan lab di dokumen ini dijalankan dengan `node scripts/…`, jadi hanya tersedia di mesin pengembang.
+- Installer dari halaman Release belum dipasang ulang untuk diuji. Checksum-nya sama dengan build yang lulus smoke test.
+
+### Setelah review kedua (2026-12-17)
+
+1. **Cancel tidak lagi menggantung pada server yang diam.**
+   - Masalahnya: sejak perbaikan sebelumnya, OPEN remote ditunggu sampai server membalas. Pada server yang tidak pernah membalas (mis. home di NFS macet), Cancel tidak berfungsi, sesi SSH tab yang ditutup tetap hidup, dan "Cancel transfers and close" tidak menutup window.
+   - Sekarang OPEN dan rename final memakai `settle()`: setelah cancel, balasan ditunggu paling lama `cleanupMs` (3 detik). Bila balasan datang, file sementara dibersihkan atau rename yang sudah terjadi dianggap selesai. Bila tidak, pembersihan dicoba lalu path-nya dilaporkan.
+   - Cleanup yang dijawab NO_SUCH_FILE tidak dilaporkan sebagai file sisa.
+   - 2 test baru (upload saat tab ditutup dan download yang di-cancel, keduanya dengan OPEN yang tidak dijawab). Keduanya gagal (menggantung) pada kode sebelumnya.
+2. Dialog yang menggantikan dialog lain dibuat ulang (`key`), sehingga fokus dan pengumuman pembaca layar berjalan lagi. Belum diuji otomatis.
+3. Font terminal dibaca dari variabel CSS `--mono`, sehingga hanya ada satu sumber.
+4. Perintah npm `e2e`, `e2e:ssh`, `lab:ssh` dan `lab:sftp` dihapus dari `package.json`, karena script-nya tidak ada di repo.
+5. **Baru ditemukan: `PSModulePath` dari PowerShell 7.**
+   - Bila aplikasi dibuka dari jendela pwsh 7, tab Windows PowerShell 5.1 mewarisi folder modul pwsh dan mencoba memuat PSReadLine milik pwsh. Di mesin dengan execution policy Restricted, hasilnya "Cannot load PSReadline module" dan line editing hilang.
+   - `childEnv` kini membuang folder modul PowerShell 7 dari `PSModulePath`. pwsh menambahkannya kembali saat start. Diuji di `tests/shells.test.ts`.
+
+**Uji setelah perubahan:**
+- Lint dan typecheck bersih, `npm test` **102/102**, `npm run package` OK, smoke exit 0, `e2e:ssh` 51/51.
+- Uji lab di WSL: `lab-sftp` **43/43** (terminal menjawab dalam ±150 ms selama download 200 MiB) dan `lab-ssh` **28/28**.
+- **`e2e-gui` tidak stabil di mesin ini**, baik dengan perubahan ini maupun tanpanya (11 run campuran). Build final lulus 21/21. Pada run yang gagal, PowerShell membalas lebih lambat dari batas tunggu 5 detik: output yang benar baru muncul belakangan, lalu cek berikutnya ikut gagal. Build commit `a2cf9fc` lulus 3/3 pada satu periode, tetapi build tanpa perbaikan `PSModulePath` dan tanpa perubahan font juga gagal sesekali. Jadi belum ada bukti regresi aplikasi.
+- Dua bug di script uji lokal itu ikut diperbaiki:
+  - pembacaan lebar terminal salah setelah resize menggulir output lama keluar layar;
+  - `OpenConsole.exe` milik Windows Terminal yang dibuat saat uji ikut terhitung (kini disaring berdasarkan path).
+- `npm run make` tidak diulang.
 
 ### Hambatan dan temuan untuk tahap berikutnya
 
@@ -142,9 +172,9 @@ Binding opsional ssh2 (`sshcrypto.node`, `cpu-features`) tidak dibangun (`allowS
 | `tests/ssh.test.ts` (17, server ssh2 di 127.0.0.1/::1, key dibuat saat test) | host `[::1]` tersambung dan di-trust sebagai `[::1]:port`, rekey dari server setelah key tersimpan di-forget tidak memunculkan prompt dan sesi tetap jalan (test ini gagal bila perbaikan dimatikan), first-use accept (prompt host key muncul sebelum event `authentication` di server), reject = tanpa autentikasi dan tanpa entri trust, key cocok setelah "restart" tanpa prompt, key berubah diblokir sebelum autentikasi termasuk saat reconnect, lalu setelah forget meminta trust lagi dengan fingerprint baru, file trust rusak memblokir SSH, private key ber-passphrase (salah lalu benar), password salah 3× tanpa rahasia di status, cancel password, file key hilang, resize → window-change, shell exit dilaporkan sekali, server memutus → disconnected dan timer bersih, tutup tab saat prompt → prompt dibatalkan tanpa event lanjutan, timeout server diam, connection refused, dua sesi tidak bertukar input/output |
 | `npm run make` | OK, 157 s |
 | `npm run smoke` | exit 0 (ssh2 termuat di exe packaged, karena main gagal start bila tidak) |
-| `npm run e2e` (PowerShell lokal, regresi tahap 1) | 21/21. Pembacaan lebar terminal di uji resize kini polling (sebelumnya sleep 1 s gagal sekali karena prompt belum kembali setelah Ctrl+C) |
-| `npm run e2e:ssh` (baru, GUI exe packaged ↔ server ssh2 lokal, `--user-data-dir` sementara) | **51/51**: instance kedua dengan userData yang sama langsung keluar dan instance pertama tetap jalan, `trust.reset()` dan `profiles.reset()` ditolak untuk file sehat, simpan profil dengan key path yang tidak dipilih lewat dialog ditolak dan tidak tersimpan, New Host, error inline, simpan dan tampil di grup, pencarian, prompt trust dengan fingerprint SHA256 yang benar, nol autentikasi sebelum trust, status "Needs input", password salah lalu benar, Connected dan status bar, echo input, tab kedua langsung ke password, dua tab tidak bertukar output, resize window → window-change, server memutus → kedua tab Disconnected, Reconnect, tutup window lalu buka lagi (profil dan trust bertahan, tanpa prompt host key), host key berubah → Failed dengan kedua fingerprint dan tanpa autentikasi, Reconnect tetap diblokir, Forget dengan konfirmasi berisi fingerprint lama dan tidak menghubungkan, key baru ditawarkan, reject → gagal tanpa autentikasi, hapus profil dengan konfirmasi dan tab tetap terbuka, tidak ada password di file tersimpan atau output aplikasi, host-trust.json kosong setelah forget, `profiles.json` rusak dilaporkan dan tidak diubah, New Host nonaktif, move aside → daftar kosong dan file lama tersimpan sebagai `.corrupt-*.json`. Data pengguna asli (`%APPDATA%\Simpul Terminal`) tidak tersentuh (diverifikasi) |
-| Screenshot (`SHOTS_DIR=… npm run e2e:ssh`, viewport 1264×761) | form dengan error, prompt trust, dua tab SSH, panel key berubah. Sesuai token DESIGN.md. Warna teks error di dialog diperbaiki setelah review screenshot |
+| `node scripts/e2e-gui.mjs` (PowerShell lokal, regresi tahap 1) | 21/21. Pembacaan lebar terminal di uji resize kini polling (sebelumnya sleep 1 s gagal sekali karena prompt belum kembali setelah Ctrl+C) |
+| `node scripts/e2e-ssh.mjs` (baru, GUI exe packaged ↔ server ssh2 lokal, `--user-data-dir` sementara) | **51/51**: instance kedua dengan userData yang sama langsung keluar dan instance pertama tetap jalan, `trust.reset()` dan `profiles.reset()` ditolak untuk file sehat, simpan profil dengan key path yang tidak dipilih lewat dialog ditolak dan tidak tersimpan, New Host, error inline, simpan dan tampil di grup, pencarian, prompt trust dengan fingerprint SHA256 yang benar, nol autentikasi sebelum trust, status "Needs input", password salah lalu benar, Connected dan status bar, echo input, tab kedua langsung ke password, dua tab tidak bertukar output, resize window → window-change, server memutus → kedua tab Disconnected, Reconnect, tutup window lalu buka lagi (profil dan trust bertahan, tanpa prompt host key), host key berubah → Failed dengan kedua fingerprint dan tanpa autentikasi, Reconnect tetap diblokir, Forget dengan konfirmasi berisi fingerprint lama dan tidak menghubungkan, key baru ditawarkan, reject → gagal tanpa autentikasi, hapus profil dengan konfirmasi dan tab tetap terbuka, tidak ada password di file tersimpan atau output aplikasi, host-trust.json kosong setelah forget, `profiles.json` rusak dilaporkan dan tidak diubah, New Host nonaktif, move aside → daftar kosong dan file lama tersimpan sebagai `.corrupt-*.json`. Data pengguna asli (`%APPDATA%\Simpul Terminal`) tidak tersentuh (diverifikasi) |
+| Screenshot (`SHOTS_DIR=… node scripts/e2e-ssh.mjs`, viewport 1264×761) | form dengan error, prompt trust, dua tab SSH, panel key berubah. Sesuai token DESIGN.md. Warna teks error di dialog diperbaiki setelah review screenshot |
 | `npm audit --omit=dev` | 0 kerentanan |
 
 Install/uninstall installer tahap 2 tidak diulang (tidak ada perubahan packaging selain bundel ssh2; smoke dan e2e berjalan pada exe packaged).
@@ -153,7 +183,7 @@ Install/uninstall installer tahap 2 tidak diulang (tidak ada perubahan packaging
 
 Lab: WSL2 `Ubuntu-26.04` (Ubuntu 26.04.1 LTS, kernel 6.18 WSL2), **OpenSSH_10.2p1**, akun lab `simpullab` (bukan akun pribadi), dijangkau dari Windows lewat `localhost:22`. Host key ED25519 `SHA256:7fVQlHopyTRXQYTYGkDu7FF6VWipCyKT6h5bI4xNbiw`. Key lab ed25519 ber-passphrase disimpan di `%USERPROFILE%\simpul-lab\` (di luar repo) dan dipasang di `authorized_keys` milik `simpullab`. Password dan passphrase hanya diberikan lewat environment variable saat uji, tidak ditulis ke file.
 
-`npm run lab:ssh -- <exe> <keyPath> <fingerprint>` (`scripts/lab-ssh.mjs`, exe packaged, `--user-data-dir` sementara) menghasilkan **28/28**:
+`node scripts/lab-ssh.mjs <exe> <keyPath> <fingerprint>` (`scripts/lab-ssh.mjs`, exe packaged, `--user-data-dir` sementara) menghasilkan **28/28**:
 
 - Fingerprint di prompt sama dengan `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` di WSL. Belum ada sesi di server sebelum Trust.
 - Password: salah ditolak OpenSSH lalu diminta lagi. Yang benar → Connected, `whoami` = `simpullab`.
@@ -176,13 +206,13 @@ Sebelumnya: login key ber-passphrase via ssh2 langsung (tanpa GUI) juga berhasil
 
 ### Hambatan dan temuan untuk tahap berikutnya
 
-1. **Lab OpenSSH** siap dipakai ulang di tahap 3 (`npm run lab:ssh`). Uji yang mengubah sshd (host key baru, stop service) butuh `sudo` atau `wsl -u root` dengan izin pengguna.
+1. **Lab OpenSSH** siap dipakai ulang di tahap 3 (`node scripts/lab-ssh.mjs`). Uji yang mengubah sshd (host key baru, stop service) butuh `sudo` atau `wsl -u root` dengan izin pengguna.
 2. **Server dengan beberapa tipe host key.** ssh2 menegosiasikan tipe yang sama secara deterministik. Bila urutan algoritme klien/server berubah, tipe key bisa berbeda dan terbaca sebagai "Host key changed" (blokir palsu yang aman, bukan bypass). Mitigasi bila terjadi: batasi `algorithms.serverHostKey` ke tipe tersimpan.
 3. **Format key.** Diuji: OpenSSH ed25519 terenkripsi (aes256-ctr/bcrypt). Belum diuji: RSA PEM lama, ECDSA, PuTTY `.ppk` (ssh2 mendukung sebagian). Key FIDO/sk dan agent (Pageant/OpenSSH agent) tidak didukung di MVP.
 4. **keyboard-interactive** (mis. OTP/2FA) belum didukung. Server yang hanya menawarkan metode itu akan gagal dengan pesan "does not accept password sign-in".
 5. Hambatan tahap 1 (SAC/code signing, sisa uninstall Squirrel, audit dev dependency) masih berlaku.
 6. **Temuan review tahap 2** (dari `/ponytail-review`). Sudah diperbaiki 2026-12-17:
-   - (1) **Single-instance lock** per userData (`app.requestSingleInstanceLock`). Instance kedua menyerahkan fokus ke window yang sudah ada lalu keluar, sehingga dua instance tidak bisa saling menimpa `profiles.json`/`host-trust.json`. Akibatnya, `npm run e2e` (tanpa `--user-data-dir`) tidak bisa berjalan selama Simpul Terminal terinstal sedang terbuka.
+   - (1) **Single-instance lock** per userData (`app.requestSingleInstanceLock`). Instance kedua menyerahkan fokus ke window yang sudah ada lalu keluar, sehingga dua instance tidak bisa saling menimpa `profiles.json`/`host-trust.json`. Akibatnya, `node scripts/e2e-gui.mjs` (tanpa `--user-data-dir`) tidak bisa berjalan selama Simpul Terminal terinstal sedang terbuka.
    - (2) **IPv6 berkurung.** `[::1]` dinormalisasi sebelum `connect`. OpenSSH WSL juga terjangkau lewat `::1` dengan fingerprint yang sama (probe tanpa autentikasi).
    - (3) **Reset.** `JsonFile.moveAside` menolak file yang masih terbaca (atau belum ada) dan error I/O, sehingga `trust:reset`/`profiles:reset` hanya bekerja untuk file rusak atau versi lebih baru.
    - (7) **Rekey.** Key yang terverifikasi saat connect disimpan per koneksi. Pada rekey, key server harus sama persis; file trust tidak dibaca dan pengguna tidak ditanya lagi. Key berbeda saat rekey ⇒ Failed "Host key changed during the session".
@@ -235,7 +265,7 @@ PowerShell interaktif berjalan dari aplikasi hasil package dan dari hasil instal
 | `npm run make` | OK, 244 s. `out/make/squirrel.windows/x64/SimpulTerminal-Setup.exe` (156.813.824 byte) |
 | Install silent `Setup.exe --silent` | exit 0, 21 s. Shortcut Desktop dan Start Menu (`Programs\Simpul Terminal\`) dibuat. Entri Apps: "Simpul Terminal 0.1.0", ikon Simpul |
 | Smoke pada exe terinstal (`app-0.1.0\SimpulTerminal.exe`) | exit 0 |
-| `npm run e2e` (GUI via DevTools protocol) pada exe packaged dan exe terinstal | 21/21 pada keduanya: tanpa Node di renderer, CSP memblokir inline script, Open PowerShell → Running, `Get-Location` → `C:\Users\Daniel`, output Unicode `Selamat pagi — café ✓ ñ`, Ctrl+C menghentikan `ping -t`, resize window → `$Host.UI.RawUI.WindowSize.Width` 121→74, paste 2 baris meminta konfirmasi, Cancel tidak mengirim apa pun, fokus kembali ke terminal, paste 1 baris langsung masuk, paste multiline yang diterima menjalankan kedua baris, dua tab tidak bertukar output, menutup tab memindah fokus, menutup tab menghentikan powershell/OpenConsole, tab PowerShell 7 (alias Store) menjalankan pwsh 7, menutup window menghentikan semua shell dan aplikasi |
+| `node scripts/e2e-gui.mjs` (GUI via DevTools protocol) pada exe packaged dan exe terinstal | 21/21 pada keduanya: tanpa Node di renderer, CSP memblokir inline script, Open PowerShell → Running, `Get-Location` → `C:\Users\Daniel`, output Unicode `Selamat pagi — café ✓ ñ`, Ctrl+C menghentikan `ping -t`, resize window → `$Host.UI.RawUI.WindowSize.Width` 121→74, paste 2 baris meminta konfirmasi, Cancel tidak mengirim apa pun, fokus kembali ke terminal, paste 1 baris langsung masuk, paste multiline yang diterima menjalankan kedua baris, dua tab tidak bertukar output, menutup tab memindah fokus, menutup tab menghentikan powershell/OpenConsole, tab PowerShell 7 (alias Store) menjalankan pwsh 7, menutup window menghentikan semua shell dan aplikasi |
 | Hentikan paksa main process (`taskkill /F`) dengan satu tab hidup | Tidak ada proses tersisa (OpenConsole, powershell dan proses Electron lain ikut berakhir) |
 | `npm start` (dev) | Renderer tampil dengan CSP dev, tab PowerShell Running, keluar bersih |
 | Screenshot 1280×800 (viewport 1264×761, scale 100%) | Empty state, dua tab dan dialog paste sesuai token DESIGN.md. Ikon exe 32 px terbaca |

@@ -20,8 +20,8 @@ interface Hooks {
   onWrite?(total: number, conn: Connection): void | Promise<void>;
   writeDelayMs?: number;
   denyRemove?: boolean;
-  /** Runs before the server handles an OPEN. */
-  onOpen?(): void;
+  /** Runs before the server handles an OPEN; 'hang' leaves it unanswered, like a stuck server. */
+  onOpen?(): void | 'hang';
 }
 
 interface Lab {
@@ -83,7 +83,7 @@ function startServer(root: string): Promise<Lab> {
           sftp.on('STAT', (reqid, p) => reply(reqid, () => sftp.attrs(reqid, toAttrs(fsSync.statSync(local(p))))));
           sftp.on('LSTAT', (reqid, p) => reply(reqid, () => sftp.attrs(reqid, toAttrs(fsSync.lstatSync(local(p))))));
           sftp.on('FSTAT', (reqid, h) => reply(reqid, () => sftp.attrs(reqid, toAttrs(fsSync.fstatSync(handleOf(h)!.fd!)))));
-          sftp.on('OPEN', (reqid, p, flags) => (lab.hooks.onOpen?.(), reply(reqid, () => sftp.handle(reqid, newHandle({ fd: fsSync.openSync(local(p), flagsToString(flags)!) })))));
+          sftp.on('OPEN', (reqid, p, flags) => lab.hooks.onOpen?.() !== 'hang' && reply(reqid, () => sftp.handle(reqid, newHandle({ fd: fsSync.openSync(local(p), flagsToString(flags)!) }))));
           sftp.on('READ', (reqid, h, offset, len) =>
             reply(reqid, () => {
               const buf = Buffer.alloc(len);
@@ -395,6 +395,34 @@ describe('cancel, duplicates and connection loss', () => {
     await waitFor(() => done.length === 1);
     expect(done[0]).toEqual({ ok: false, cancelled: true, reason: 'Cancelled', leftover: undefined });
     expect(await parts(remote())).toEqual([]);
+  });
+
+  it('closing the tab does not hang when the server never answers the open', async () => {
+    await fs.writeFile(path.join(localDir, 'stuck.bin'), randomBytes(1024));
+    const done: TransferResult[] = [];
+    const t = new Transfers({ progress: () => undefined, done: (_o, _id, _b, r) => done.push(r) });
+    lab.hooks.onOpen = () => 'hang'; // e.g. a home folder on a stuck network mount
+    t.offer(1, 's', await planUpload(sftp, path.join(localDir, 'stuck.bin'), '/home'));
+    await new Promise((r) => setTimeout(r, 100));
+    const started = Date.now();
+    await t.closeSession(1, 's', 'Cancelled because the tab was closed');
+    expect(Date.now() - started).toBeLessThan(SFTP_LIMITS.cleanupMs + 1500);
+    // The server answered the cleanup (no such file), so nothing is reported as left behind.
+    expect(done).toEqual([{ ok: false, cancelled: false, reason: 'Cancelled because the tab was closed', leftover: undefined }]);
+  }, 10_000);
+
+  it('cancelling a download whose open is never answered still finishes', async () => {
+    await fs.writeFile(remote('silent.bin'), randomBytes(1024));
+    const done: TransferResult[] = [];
+    const t = new Transfers({ progress: () => undefined, done: (_o, _id, _b, r) => done.push(r) });
+    lab.hooks.onOpen = () => 'hang';
+    const start = t.offer(1, 's', await planDownload(sftp, '/home/silent.bin', localDir));
+    if (start.kind !== 'started') throw new Error(start.kind);
+    await new Promise((r) => setTimeout(r, 100));
+    t.cancel(1, start.transfer.id);
+    await waitFor(() => done.length === 1, SFTP_LIMITS.cleanupMs + 1500);
+    expect(done[0]).toEqual({ ok: false, cancelled: true, reason: 'Cancelled', leftover: undefined });
+    expect(await fs.readdir(localDir)).toEqual([]);
   });
 
   it('cancels mid-transfer, removes the temporary file and leaves no target', async () => {

@@ -76,13 +76,29 @@ function watchChannel(sftp: SFTPWrapper, signal: AbortSignal) {
   };
 }
 
+const TIMED_OUT = new Error('timed out');
+
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   work.catch(noop);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('timed out')), ms);
+    timer = setTimeout(() => reject(TIMED_OUT), ms);
   });
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * For a request that creates or moves a file, so cleanup must know how it ended. After an abort
+ * it waits `cleanupMs` more for the reply (then the caller goes on as if not aborted), and
+ * rejects with TIMED_OUT when the server stays silent, so a hung server cannot hang a cancel.
+ */
+async function settle<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  try {
+    return await race(work, signal);
+  } catch (err) {
+    if (!signal.aborted) throw err;
+    return withTimeout(work, SFTP_LIMITS.cleanupMs);
+  }
 }
 
 /** Same check ssh2 makes before sending the request (SFTP.js ext_openssh_rename); it keeps no public flag. */
@@ -266,10 +282,15 @@ async function runUpload(
     local = await fs.open(localPath, 'r');
     const size = (await local.stat()).size;
     // 'wx': never reuse or truncate an existing file, even one with the same temporary name.
-    // Not raced: a cancel must wait for the reply, or the server creates a file we never clean up.
-    // ssh2 fails this request itself if the channel closes; a channel already closed aborts here.
+    // A cancel during the open still learns whether the server created the file, so it is removed.
     signal.throwIfAborted();
-    handle = await call<Buffer>((cb) => sftp.open(temp, 'wx', cb));
+    handle = await settle(
+      call<Buffer>((cb) => sftp.open(temp, 'wx', cb)),
+      signal,
+    ).catch((err: unknown) => {
+      if (err === TIMED_OUT) created = true; // unknown: try to remove it, or report it
+      throw err;
+    });
     created = true;
     signal.throwIfAborted();
     const h = handle;
@@ -281,16 +302,17 @@ async function runUpload(
     await race(call((cb) => sftp.close(h, cb)), signal);
     signal.throwIfAborted();
 
-    const existing = await remoteStat(sftp, target);
+    const existing = await race(remoteStat(sftp, target), signal);
     if (existing && !overwrite) throw new TransferError(`“${name}” appeared on the server during the upload. The existing file was kept.`);
     if (existing) {
       if (!canReplace(sftp)) throw new TransferError('This server cannot replace files atomically. The existing file was kept.');
       // Keep the permissions of the file being replaced (e.g. an executable script).
-      await call((cb) => sftp.setstat(temp, { mode: existing.mode & 0o7777 }, cb)).catch(noop);
-      await call((cb) => sftp.ext_openssh_rename(temp, target, cb));
+      await race(call((cb) => sftp.setstat(temp, { mode: existing.mode & 0o7777 }, cb)), signal).catch(noop);
+      signal.throwIfAborted();
+      await settle(call((cb) => sftp.ext_openssh_rename(temp, target, cb)), signal);
     } else {
       // Plain SFTP rename refuses an existing target, so a file created meanwhile is never clobbered.
-      await call((cb) => sftp.rename(temp, target, cb));
+      await settle(call((cb) => sftp.rename(temp, target, cb)), signal);
     }
     created = false;
     return { ok: true };
@@ -302,8 +324,9 @@ async function runUpload(
       try {
         if (!channel.lost()) await withTimeout(call((cb) => sftp.unlink(temp, cb)), SFTP_LIMITS.cleanupMs);
         else leftover = { where: 'remote', path: temp };
-      } catch {
-        leftover = { where: 'remote', path: temp };
+      } catch (e) {
+        // NO_SUCH_FILE: the open never created it, or the rename already moved it.
+        if ((e as { code?: unknown }).code !== 2) leftover = { where: 'remote', path: temp };
       }
     }
     return failure(err, signal, channel.lost(), leftover);
@@ -351,9 +374,12 @@ async function runDownload(
   let local: FileHandle | undefined;
   let created = false;
   try {
-    // Not raced, so a cancel during the open still closes the handle (see runUpload).
+    // Settled, so a handle opened during a cancel is still closed (see runUpload).
     signal.throwIfAborted();
-    handle = await call<Buffer>((cb) => sftp.open(remotePath, 'r', cb));
+    handle = await settle(
+      call<Buffer>((cb) => sftp.open(remotePath, 'r', cb)),
+      signal,
+    );
     const h = handle;
     const size = (await race(call<Stats>((cb) => sftp.fstat(h, cb)), signal)).size;
     local = await fs.open(temp, 'wx');

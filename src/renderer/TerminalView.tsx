@@ -50,7 +50,7 @@ export function TerminalView({ target, active, onStatus, onSession, confirmPaste
     const el = host.current!;
     const api = window.simpul;
     const term = new Terminal({
-      fontFamily: '"JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace',
+      fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono'), // styles.css
       fontSize: 14,
       scrollback: 5000,
       cursorBlink: true,

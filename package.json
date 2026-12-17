@@ -17,11 +17,7 @@
     "lint": "oxlint --deny-warnings src tests",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "smoke": "node scripts/smoke.mjs",
-    "e2e": "node scripts/e2e-gui.mjs",
-    "e2e:ssh": "node scripts/e2e-ssh.mjs",
-    "lab:ssh": "node scripts/lab-ssh.mjs",
-    "lab:sftp": "node scripts/lab-sftp.mjs"
+    "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "5.3.1",
