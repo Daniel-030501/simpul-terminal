@@ -44,6 +44,13 @@ Temuan 3, 6, 7 dan 8 juga dilaporkan reviewer independen. Temuan 1, 2 dan 4 (seb
 
 **Skrip uji lokal yang diperbaiki:** `lab-ssh`, `lab-sftp` dan `lab-hostkey` kini menunggu daftar profil termuat sebelum mengklik **+ New Host** atau memilih host. Startup pertama build baru lebih lambat, sehingga sebelumnya klik bisa jatuh saat tombol masih nonaktif. Inilah penyebab "after restart the host key matches" dan "cancel sign-in fails cleanly" sesekali gagal di tahap 4.
 
+### Rilis v0.2.0 di GitHub (2026-12-17)
+
+- Tag `v0.2.0` di commit `d3d1e25`. Release "Simpul Terminal 0.2.0" (Latest) berisi `SimpulTerminal-Setup.exe` 157.013.504 byte, SHA256 `f90559b2a4ca8ceebb6303dbc4c55581882cc6943890d077af68261e07d9be8f`. Tidak ditandatangani, tanpa auto-update (nupkg/RELEASES tidak diunggah).
+- Installer dibuat dari source yang sama dengan `d3d1e25` (tidak ada file source atau konfigurasi build yang lebih baru dari installer).
+- Sebelum diunggah, installer itu dipasang di mesin dev: smoke exit 0, entri Apps "Simpul Terminal 0.2.0", `e2e-gui` 32/32 dari exe terinstal, lalu di-uninstall (sisa Squirrel dihapus manual). File yang diunduh ulang dari GitHub memiliki SHA256 yang sama.
+- Upgrade dari 0.1.0 ke 0.2.0 (memasang di atas instalasi lama) belum diuji.
+
 ### Belum diuji / sisa risiko
 
 1. Jalur quit selain tombol × (perbaikan 8), dan pembatasan panjang input rahasia (perbaikan 7), belum diuji otomatis.
