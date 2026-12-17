@@ -1,0 +1,60 @@
+{
+  "name": "simpul-terminal",
+  "productName": "Simpul Terminal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SSH and PowerShell terminal for Windows",
+  "license": "UNLICENSED",
+  "author": "Simpul Terminal",
+  "main": ".vite/build/main.cjs",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "electron-forge start",
+    "package": "electron-forge package",
+    "make": "electron-forge make",
+    "lint": "oxlint --deny-warnings src tests",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke.mjs",
+    "e2e": "node scripts/e2e-gui.mjs",
+    "e2e:ssh": "node scripts/e2e-ssh.mjs",
+    "lab:ssh": "node scripts/lab-ssh.mjs",
+    "lab:sftp": "node scripts/lab-sftp.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "electron-squirrel-startup": "^1.0.1",
+    "node-pty": "^1.1.0",
+    "ssh2": "^1.17.0"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "^8.1.1",
+    "@electron-forge/maker-squirrel": "^8.1.1",
+    "@electron-forge/plugin-fuses": "^8.1.1",
+    "@electron-forge/plugin-vite": "^8.1.1",
+    "@electron/fuses": "^2.1.3",
+    "@types/electron-squirrel-startup": "^1.0.2",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/ssh2": "^1.15.6",
+    "@vitejs/plugin-react": "^6.3.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron": "45.7.0",
+    "oxlint": "^1.98.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "electron-winstaller@5.4.4": true,
+    "node-pty": false,
+    "ssh2": false,
+    "cpu-features": false
+  }
+}

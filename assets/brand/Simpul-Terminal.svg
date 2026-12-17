@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">Simpul Terminal</title>
+  <rect x="8" y="8" width="240" height="240" rx="31" fill="#142726"/>
+  <path d="M183 69H82a18 18 0 0 0-18 18v23a18 18 0 0 0 18 18h92a18 18 0 0 1 18 18v23a18 18 0 0 1-18 18H73"
+        fill="none" stroke="#9DE0C0" stroke-width="21"/>
+  <circle cx="183" cy="69" r="19" fill="#9DE0C0"/>
+  <circle cx="73" cy="187" r="19" fill="#9DE0C0"/>
+</svg>

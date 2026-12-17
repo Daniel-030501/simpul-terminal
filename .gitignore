@@ -1,0 +1,35 @@
+node_modules/
+out/
+dist/
+.vite/
+coverage/
+playwright-report/
+test-results/
+*.log
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.ppk
+*.pfx
+*.p12
+id_rsa*
+id_ed25519*
+known_hosts*
+ssh-profiles.local.json
+.claude/settings.local.json
+CLAUDE.local.md
+Thumbs.db
+.DS_Store
+
+# Tetap lokal, tidak masuk repo: uji GUI/lab (memakai akun lab dan WSL mesin ini) dan catatan kerja Claude Code
+scripts/e2e-*.mjs
+scripts/lab-*.mjs
+scripts/pick-file.ps1
+CLAUDE.md
+CLAUDE-CODE-PROMPTS.md
+.claude/
+# Installer dibagikan lewat GitHub Releases, bukan di repo
+*.exe
+*.nupkg
